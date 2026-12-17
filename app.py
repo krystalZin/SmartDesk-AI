@@ -52,3 +52,50 @@ def update_ticket(ticket_id,status,resolution=None):
         if resolution=='Self-service' and (old['priority']=='High' or not old['source']): raise ValueError('This ticket needs specialist review.')
         stamp=(old['resolved'] or now()) if status=='Resolved' else None
         c.execute('UPDATE tickets SET status=?,resolved=?,resolution=? WHERE id=?',(status,stamp,resolution if stamp else None,ticket_id)); return dict(c.execute('SELECT * FROM tickets WHERE id=?',(ticket_id,)).fetchone())
+
+class Handler(BaseHTTPRequestHandler):
+    def respond(self,status,obj):
+        body=json.dumps(obj).encode(); self.send_response(status); self.send_header('Content-Type','application/json'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        path=urlparse(self.path).path
+        if path=='/api/tickets': return self.respond(200,list_tickets())
+        if path=='/api/knowledge': return self.respond(200,KB)
+        if path=='/api/evaluation':
+            correct = sum(triage(message)['category']==expected for message,expected in CASES)
+            return self.respond(200,dict(correct=correct,total=len(CASES)))
+        if path=='/api/config': return self.respond(200,{'cloud':configured()})
+        files={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
+        if path not in files: return self.respond(404,{'error':'Not found'})
+        filename,ctype=files[path]; body=(ROOT/'static'/filename).read_bytes(); self.send_response(200); self.send_header('Content-Type',ctype+'; charset=utf-8'); self.send_header('Content-Length',str(len(body))); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"); self.end_headers(); self.wfile.write(body)
+    def do_POST(self):
+        try:
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.respond(415,{'error':'JSON required'})
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<=12000: return self.respond(400,{'error':'Invalid request size'})
+            data=json.loads(self.rfile.read(n)); path=urlparse(self.path).path
+            if not isinstance(data,dict): raise ValueError('JSON object required.')
+            if path=='/api/tickets': return self.respond(201,create_ticket(data.get('description'),data.get('cloud') is True))
+            if path.startswith('/api/tickets/') and path.endswith('/status'):
+                return self.respond(200,update_ticket(int(path.split('/')[3]),data.get('status'),data.get('resolution')))
+            return self.respond(404,{'error':'Not found'})
+        except (ValueError,TypeError,KeyError): return self.respond(400,{'error':'Invalid request or status. Check the input and try again.'})
+        except Exception as e:
+            print(type(e).__name__,file=sys.stderr); return self.respond(500,{'error':'Unable to complete request'})
+
+def load_config(path=ROOT / '.env'):
+    """Read only SmartDesk settings, without running shell commands."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding='utf-8-sig').splitlines():
+        name, _, value = line.partition('=')
+        name = name.strip()
+        if name not in ('WATSONX_URL', 'WATSONX_PROJECT_ID', 'WATSONX_API_KEY', 'WATSONX_MODEL_ID'):
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] in ("'", '"') and value[-1] == value[0]:
+            value = value[1:-1]
+        os.environ.setdefault(name, value)
+
+if __name__=='__main__':
+    load_config()
+    p=argparse.ArgumentParser(); p.add_argument('--port',type=int,default=8000); args=p.parse_args(); init(); print(f'SmartDesk AI: http://127.0.0.1:{args.port}',flush=True); ThreadingHTTPServer(('127.0.0.1',args.port),Handler).serve_forever()
