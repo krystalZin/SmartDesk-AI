@@ -33,3 +33,22 @@ def init():
                 if resolved: resolution='Agent assisted'
             c.execute('INSERT INTO tickets(description,category,priority,team,status,recommendation,source,mode,created,resolved,resolution,sample) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)',(desc,r['category'],r['priority'],r['team'],status,r['recommendation'],r['source'],r['mode'],created.isoformat(timespec='seconds'),resolved,resolution))
         c.execute("INSERT INTO settings VALUES('seeded','1')")
+
+def list_tickets():
+    with connect() as c: return [dict(r) for r in c.execute('SELECT * FROM tickets ORDER BY id DESC')]
+
+def create_ticket(description, cloud=False):
+    if not isinstance(description,str) or not 5<=len(description.strip())<=1500: raise ValueError('Describe the issue in 5–1500 characters.')
+    description=description.strip(); r=recommend(description,cloud); status='Escalated' if r['requires_review'] else 'Open'
+    with connect() as c:
+        cur=c.execute('INSERT INTO tickets(description,category,priority,team,status,recommendation,source,mode,created) VALUES(?,?,?,?,?,?,?,?,?)',(description,r['category'],r['priority'],r['team'],status,r['recommendation'],r['source'],r['mode'],now())); return dict(c.execute('SELECT * FROM tickets WHERE id=?',(cur.lastrowid,)).fetchone())
+
+def update_ticket(ticket_id,status,resolution=None):
+    if status not in STATUSES: raise ValueError('Invalid status.')
+    if status=='Resolved' and resolution not in ('Self-service','Agent assisted'): raise ValueError('Select a resolution type.')
+    with connect() as c:
+        old=c.execute('SELECT * FROM tickets WHERE id=?',(ticket_id,)).fetchone()
+        if not old: raise ValueError('Ticket not found.')
+        if resolution=='Self-service' and (old['priority']=='High' or not old['source']): raise ValueError('This ticket needs specialist review.')
+        stamp=(old['resolved'] or now()) if status=='Resolved' else None
+        c.execute('UPDATE tickets SET status=?,resolved=?,resolution=? WHERE id=?',(status,stamp,resolution if stamp else None,ticket_id)); return dict(c.execute('SELECT * FROM tickets WHERE id=?',(ticket_id,)).fetchone())
