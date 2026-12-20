@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: smartdesk-ai-krystalzin
+    runtime: python
+    plan: free
+    autoDeployTrigger: "off"
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn hosted:application --bind 0.0.0.0:$PORT --workers 1 --threads 6 --timeout 60 --access-logfile /dev/null
+    healthCheckPath: /health
+    envVars:
+      - key: WATSONX_API_KEY
+        sync: false
+      - key: WATSONX_PROJECT_ID
+        sync: false
+      - key: WATSONX_URL
+        value: https://ca-tor.ml.cloud.ibm.com
+      - key: WATSONX_MODEL_ID
+        value: meta-llama/llama-3-3-70b-instruct
